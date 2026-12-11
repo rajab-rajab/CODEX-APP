@@ -345,3 +345,39 @@ def test_bench_report_says_whether_the_review_helped():
     assert "- a (dual, run 1): approved, a reason" in text
     unchecked = bench.review_rows([run("dual", True, None, "approved")], ["dual"])[0]
     assert unchecked["not_checked"] == 1 and unchecked["rescued"] == unchecked["broken"] == 0
+
+
+# --- single mode: Codex is asked to test its change ------------------------------------------------------
+
+def single(turns, settings=None, profile="coding"):
+    codex, notices = FakeCodex({1: turns}), []
+    mode = modes.SingleMode(codex, sdk, Path("."), settings or Settings(),
+                            on_event=lambda a, k, t: k == "notice" and notices.append(t))
+    return mode.run("fix the bug", profile=profile), codex, notices
+
+
+def test_single_mode_asks_codex_to_run_the_tests_it_skipped():
+    reply, codex, notices = single([diff() + answer("Changed calc.py."), ran("py -m pytest -q") + answer("3 passed.")])
+    asked = [t["text"] for t in codex.turns]
+    assert len(asked) == 2 and "You didn't run the project's tests" in asked[1] and "the plan" not in asked[1]
+    assert "Changed calc.py." in reply and "AFTER CHECKING THE TESTS:\n3 passed." in reply
+    assert any("didn't run the tests" in n for n in notices)
+
+
+def test_single_mode_asks_codex_to_fix_failed_tests():
+    reply, codex, notices = single([diff() + ran("py -m pytest -q", code=1, output="1 failed") + answer("Done."),
+                                    ran("py -m pytest -q") + answer("Fixed; 3 passed.")])
+    assert len(codex.turns) == 2 and "The last test run failed" in codex.turns[1]["text"]
+    assert "Fixed; 3 passed." in reply and any("failed" in n for n in notices)
+
+
+@pytest.mark.parametrize("turn, settings, profile", [
+    (diff() + ran("py -m pytest -q") + answer("Done."), None, "coding"),       # tests ran and passed
+    (answer("No change needed."), None, "coding"),                            # nothing changed
+    (diff() + answer("Done."), Settings(single_tests=False), "coding"),        # turned off
+    (diff() + answer("Here you go."), None, "chat"),                          # a chat message
+    (diff() + answer("[Stopped]", status="interrupted"), None, "coding"),      # the turn didn't finish
+])
+def test_single_mode_asks_nothing_more_when_not_needed(turn, settings, profile):
+    _, codex, _ = single([turn], settings, profile)
+    assert len(codex.turns) == 1

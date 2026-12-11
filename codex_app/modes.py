@@ -348,7 +348,29 @@ class SingleMode(_Mode):
         return [self.agent]
 
     def run(self, task: str, attachments=(), profile: str = "coding") -> str:
-        return self._ask(self.agent, task, attachments, profile, "answer" if profile in ("chat", "maths") else "task")
+        answer = self._ask(self.agent, task, attachments, profile, "answer" if profile in ("chat", "maths") else "task")
+        if profile in ("chat", "maths") or not self.settings.single_tests:
+            return answer
+        return self._check_tests(answer)
+
+    def _check_tests(self, answer: str) -> str:
+        """After a task that changed files: if Codex ran no tests, ask it once to run them; if the last test
+        run failed, ask it once to fix that. Same thread, so the extra turn mostly reads from the cache."""
+        agent = self.agent
+        if agent.last_status != "completed" or not (agent.last_diff or "").strip():
+            return answer
+        commands = agent.last_commands
+        if not test_runs(commands):
+            self._notice("Codex didn't run the tests; asking it to run them.")
+            ask = RUN_THE_TESTS.replace(" (the plan names them)", "")
+        elif not tests_passed(commands):
+            self._notice("The last test run failed; asking Codex to fix it.")
+            ask = FIX_THE_TESTS
+        else:
+            return answer
+        agent.step = "test"
+        again = agent.send(ask)
+        return f"{answer}\n\nAFTER CHECKING THE TESTS:\n{again}" if (again or "").strip() else answer
 
     def run_goal(self, objective: str, token_budget=None) -> str:
         self.agent.step = "goal"
@@ -398,6 +420,10 @@ RUN_THE_TESTS = """\
 You didn't run the project's tests. Run them now, with the commands the project uses (the plan names them),
 fix anything they show is broken, and report the commands you ran and what they showed. If the project has
 no tests, say so."""
+
+FIX_THE_TESTS = """\
+The last test run failed. Find out why, fix what your change broke (or say why the failure isn't caused by it),
+run the tests again, and report the commands you ran and what they showed."""
 
 
 # Codex runs every command through a shell: "C:\...\pwsh.exe" -Command '...' on Windows, bash -lc '...'
