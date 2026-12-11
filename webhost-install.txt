@@ -4,10 +4,15 @@ INSTALLING CODEX APP
 Part 1: on a Windows PC
 Part 2: on Mountain Web Hosting (Web SSH)
 
-Codex App is OpenAI's Codex (github.com/openai/codex) with two modes:
-  A) single model mode   (gpt-6.2-sol)
-  B) dual model mode     (gpt-6.2-astra planner, gpt-6.2-sol worker)
+Codex App runs OpenAI's Codex (github.com/openai/codex) in three modes:
+  A) single model   (gpt-6.2-sol): one Codex thread does the work, and is asked to run the
+                     tests if it didn't, or to fix them if they failed
+  B) dual model     (gpt-6.2-astra planner, gpt-6.2-sol worker): a plan, the work, then a review
+  C) team           (--mode team): like dual, with up to 3 workers at the same time
 It is a program you use in a terminal. It is NOT a website.
+
+The Codex engine (openai-codex on PyPI) is pinned to the one version this app version is known to
+work with (see requirements.txt). Installing and updating always give you exactly that version.
 
 
 ==================================================================
@@ -39,8 +44,9 @@ You need: Python 3.10 or newer (start it with "py", the Windows Python launcher)
 
 4. Run it on a project:
 
-       py main.py --project "C:\path\to\project"                  (A: single model mode)
+       py main.py --project "C:\path\to\project"                  (A: single model)
        py main.py --project "C:\path\to\project" --mode dual      (B: planner + worker)
+       py main.py --project "C:\path\to\project" --mode team      (C: planner + several workers)
        py main.py --project "C:\path\to\project" --continue       (carry on last conversation)
 
    codex-app.cmd in the folder does the same. Add the folder to your PATH to type
@@ -50,9 +56,9 @@ You need: Python 3.10 or newer (start it with "py", the Windows Python launcher)
 
        py main.py --update
 
-   This updates the app from GitHub AND the Codex engine from PyPI. The engine is checked
-   after installing, and the old one is put back if the new one doesn't start.
-   To only see what's new:  py main.py --version
+   This updates the app from GitHub, then installs the Codex engine version the app is pinned
+   to. A new engine is checked with the app's self-test (nothing billed), and the old one is put
+   back if anything fails. To only see what's new:  py main.py --version
 
 
 ==================================================================
@@ -70,12 +76,13 @@ BEFORE YOU START: READ THIS
 
       cd ~/www && tar czf ~/site-backup-$(date +%Y%m%d).tar.gz your-site.example.com
 
-- SECRET FILES ARE NOT HARD-BLOCKED IN CODEX APP. Codex is told never to read .env, keys,
-  databases or data/ folders, and in testing it followed this. But it is only an instruction:
-  Codex's sandbox controls writing, not reading. Your site's .env holds your OpenAI key and
-  SECRET_KEY, and data/ holds your users' accounts and chats. Whatever Codex reads is sent to
-  OpenAI. For your live site, Claude App (which blocks these files in code) or the PC route at
-  the end is the safer choice.
+- SECRET FILES. Your site's .env holds your OpenAI key and SECRET_KEY, and data/ holds your
+  users' accounts and chats. Codex's sandbox controls writing, not reading, so the app keeps
+  Codex away from secret files itself: Codex is told never to read them, and the secret guard
+  (on by default; /secrets shows them) stops a turn the moment Codex starts to read or change
+  one, and takes that turn out of the conversation. A very fast command can still finish first,
+  and whatever Codex does read is sent to OpenAI. Keep the guard on, and for the safest setup use
+  the PC route at the end.
 
 - Codex's sandbox may not work on shared hosting. On Linux, Codex protects your files with
   kernel features that a shared host may not allow. If commands fail with a "sandbox" error,
@@ -99,29 +106,28 @@ You need:
   - a few hundred MB of free space (the last command). The Codex engine is a large download.
 
 
-STEP 2: NO GITHUB TOKEN NEEDED
-------------------------------
-
-The repository is public, so the host can download it without signing in to GitHub.
-
-STEP 3: DOWNLOAD THE APP
+STEP 2: DOWNLOAD THE APP
 ------------------------
+
+The repository is public, so no GitHub sign-in or token is needed:
 
     cd ~ && git clone https://github.com/rajab-rajab/CODEX-APP.git codex-app
 
 
-
-STEP 4: INSTALL IT
+STEP 3: INSTALL IT
 ------------------
 
     cd ~/codex-app
     /usr/local/python-3.12/bin/python3 -m venv .venv
     .venv/bin/pip install -r requirements.txt
 
-This downloads the Linux Codex engine and can take several minutes.
+This downloads the Linux Codex engine (the pinned version) and can take several minutes.
+To check it, without a model turn (nothing billed):
+
+    .venv/bin/python main.py --selftest --offline
 
 
-STEP 5: ADD YOUR OPENAI API KEY
+STEP 4: ADD YOUR OPENAI API KEY
 -------------------------------
 
 Keep the key in a private file in your home folder, not inside the app folder:
@@ -133,10 +139,10 @@ Replace your-key-here with your real key. chmod 600 means only your account can 
 The first start signs Codex in with it, and Codex keeps it in ~/.codex (also private to you).
 
 Use a separate OpenAI key for Codex, not the one in your site's .env. You can then set its own
-spend limit, and turn it off without touching the site.
+monthly spend limit in your OpenAI account, and turn it off without touching the site.
 
 
-STEP 6: RUN IT ON YOUR SITE
+STEP 5: RUN IT ON YOUR SITE
 ---------------------------
 
 Start in "plan" (read only) to check that everything works:
@@ -157,20 +163,24 @@ Notes:
   - Look first with --permission plan, then do the work with the default "workspace".
     To answer y/n yourself when Codex wants to leave the sandbox, add --approval ask
     (experimental).
+  - In single mode, after a change Codex is asked once to run the site's tests if it didn't,
+    or to fix them if they failed (CODEX_APP_SINGLE_TESTS=no turns this off).
   - The app refuses to start on your whole home folder (~) or a system folder, and refuses
     commands that would damage the server. Always point --project at one site's folder.
-  - Type /help inside the app for all commands, and /exit to quit.
+  - /undo takes back Codex's last changes. Type /help inside the app for all commands, and
+    /exit to quit.
 
 
-STEP 7: UPDATE IT LATER
+STEP 6: UPDATE IT LATER
 -----------------------
 
 Run this while the app is closed:
 
     cd ~/codex-app && .venv/bin/python main.py --update
 
-This updates the app from GitHub and the Codex engine from PyPI. A new engine is started once to
-check it works, and the old one is put back if it doesn't. Then start the app again (step 6).
+This updates the app from GitHub, then installs the Codex engine version the app is pinned to.
+A new engine is checked with the app's self-test, and the old one is put back if anything fails.
+Then start the app again (step 5).
 
 To only see what's new, without changing anything:
 
@@ -192,9 +202,10 @@ If every command fails with an error about the sandbox (for example "Landlock", 
 WHAT TO EXPECT ON SHARED HOSTING
 --------------------------------
 
-- Web SSH can disconnect during long tasks. The conversation is kept by Codex, so start again
+- Web SSH can disconnect during long tasks. The conversation is saved, so start again
   with --continue.
-- The host may stop long-running programs or limit CPU and memory. Keep tasks small.
+- The host may stop long-running programs or limit CPU and memory. Keep tasks small, and
+  prefer single mode: dual and team mode run more Codex threads at once.
 - Codex sends a lot of context each turn (mostly cached, so cheaper). Set a monthly spend
   limit in your OpenAI account.
 
@@ -204,7 +215,7 @@ IF GIT IS NOT AVAILABLE
 
 1. On github.com, open the CODEX-APP repository -> Code -> Download ZIP.
 2. In the panel, use Files to upload the ZIP to your home folder and extract it as ~/codex-app.
-3. Carry on from step 4.
+3. Carry on from step 3.
 
 In this case /update and --update can't work. To update, download and upload a new ZIP.
 
