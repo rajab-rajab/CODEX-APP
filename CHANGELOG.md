@@ -13,6 +13,9 @@ What changed in each version of Codex App. `/update` shows the new entries befor
 - Review reasons and test reports show the command the model wrote, not Codex's `pwsh` / `bash` wrapper.
 - `--json` adds `before_review_error`, why the project before the review couldn't be recorded. The
   benchmark keeps that tree and says why a run was "not checked".
+- Tests no longer read or write your own `~/.codex-app`: every test gets a folder of its own for the
+  app's data (`CODEX_APP_HOME`), including the copies of it that `main.py` and `sessions.py` take when they
+  load. Before, a test run could add to your usage log, sessions and settings.
 
 ## 1.21.0 (2026-11-26)
 
