@@ -2,7 +2,7 @@
 
 What changed in each version of Codex App. `/update` shows the new entries before it updates.
 
-## Unreleased
+## 1.22.0 (2026-12-11)
 
 - **Dual and team: a worker that ran no tests is asked to run them** before the review, when passing
   tests would let the review be skipped (a small change, not a web page). It's cheaper than a review on
