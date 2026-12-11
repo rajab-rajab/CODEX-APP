@@ -10,9 +10,16 @@ conversations and self-updates.
 
 | Mode | Who does what | Models (default) |
 |---|---|---|
-| **A) Single model** | One Codex thread reads the code, makes the changes and checks them | `gpt-6.2-sol` |
+| **A) Single model** | One Codex thread reads the code, makes the changes and tests them. If it ran no tests, or they failed, it is asked once to run or fix them | `gpt-6.2-sol` |
 | **B) Dual model** | A **planner** reads the code and writes a plan. A **worker** carries it out. Then a reviewer on the planner's model checks the diff and the worker's test results, and either approves or sends the work back with fixes (up to 2 times). A small change whose tests passed skips the review | Planner `gpt-6.2-astra`, worker `gpt-6.2-sol` |
 | **C) Team** (`--mode team`) | Like dual, but the planner splits the task into parts that touch different files, and up to 3 **workers** (`--team-size`) do them **at the same time**. The planner then checks everything together | Planner `gpt-6.2-astra`, workers `gpt-6.2-sol` |
+
+In single mode, since 1.23.0:
+
+- **Codex is checked for tests.** After a task that changed files, if Codex ran no
+  tests it is asked once to run them; if its last test run failed, it is asked once to fix that. It's the
+  same conversation, so the extra turn reads mostly from the cache; it shows as a `test` step
+  (`CODEX_APP_SINGLE_TESTS=no` turns it off). Chat and maths messages are never checked.
 
 In dual and team mode:
 
@@ -33,10 +40,6 @@ In dual and team mode:
 - **A worker that ran no tests is asked to run them** before a review in `auto`, when passing tests would
   let the review be skipped (a small change that isn't a web page). That turn is on the worker's cheaper
   model; it shows as a `test` step. A bigger change or a web page is reviewed anyway, so it isn't asked.
-- **Single mode checks that Codex tested its change.** After a task that changed files, if Codex ran no
-  tests it is asked once to run them; if its last test run failed, it is asked once to fix that. It's the
-  same conversation, so the extra turn reads mostly from the cache; it shows as a `test` step
-  (`CODEX_APP_SINGLE_TESTS=no` turns it off). Chat and maths messages are never checked.
 - **The reviewer sees every change**, also files the worker's commands wrote (a script, a formatter):
   the app takes the diff from git, not only from Codex's record of its edits, which leaves those out.
 - **The review runs at a lower effort than the plan**: one level below the planner's (`high` -> `medium`),
@@ -686,8 +689,8 @@ model has a price (`/prices`). `--goal` works with `--json` too.
 
 `steps` lists every turn of the task in the order they ended, with what it used: `task` in single mode;
 `plan`, `work`, `review` and `fix` in dual and team mode (each team worker's part is a `work` step), and
-`test` when a worker that ran no tests was asked to run them (in single mode also when Codex was asked to
-fix tests that failed); `browser check` for the browser check;
+`test` when a worker (in single mode, Codex) that ran no tests was asked to run them, or in single mode
+when Codex was asked to fix tests that failed; `browser check` for the browser check;
 `answer` for a chat message; `goal` for `/goal`. In dual and team mode, `review` says how the planner's
 review went (`skipped`, `approved`, `changes needed`, `no verdict`), `review_reason` why it ran or was
 skipped, and `before_review_tree` is the project just before it, as a git tree id
