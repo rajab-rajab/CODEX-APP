@@ -2,7 +2,7 @@
 
 What changed in each version of Codex App. `/update` shows the new entries before it updates.
 
-## Unreleased
+## 1.23.0 (2026-12-11)
 
 - **Single mode checks that Codex tested its change.** After a task that changed files, Codex is asked
   once to run the tests if it ran none, or to fix them if the last run failed. Same conversation, so the
