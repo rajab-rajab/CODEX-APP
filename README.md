@@ -30,6 +30,11 @@ In dual and team mode:
 - **The planner gets the worker's test results**: the test commands Codex recorded, their exit codes and
   the end of their output. It runs tests itself only when there are none, they failed, or they don't
   cover the change (and in team mode on the merged result), instead of running them all again.
+- **A worker that ran no tests is asked to run them** before a review in `auto`, when passing tests would
+  let the review be skipped (a small change that isn't a web page). That turn is on the worker's cheaper
+  model; it shows as a `test` step. A bigger change or a web page is reviewed anyway, so it isn't asked.
+- **The reviewer sees every change**, also files the worker's commands wrote (a script, a formatter):
+  the app takes the diff from git, not only from Codex's record of its edits, which leaves those out.
 - **The review runs at a lower effort than the plan**: one level below the planner's (`high` -> `medium`),
   never below `medium` (`CODEX_APP_REVIEW_EFFORT` sets it). It checks a diff the worker already tested.
 - **The review has a fresh, small conversation of its own** (read-only, on the planner's model;
@@ -679,7 +684,8 @@ model has a price (`/prices`). `--goal` works with `--json` too.
 `browser check` for the browser check; `answer` for a chat message; `goal` for `/goal`. In dual and
 team mode, `review` says how the planner's review went (`skipped`, `approved`, `changes needed`, `no
 verdict`), `review_reason` why it ran or was skipped, and `before_review_tree` is the project just before
-it, as a git tree id. The reviewer is an agent of its own (`reviewer`) in `steps` and `agents`. `tool_calls`
+it, as a git tree id (`before_review_error` says why, when it couldn't be recorded). Test commands are
+shown as the model wrote them, without the `pwsh` or `bash` wrapper Codex runs them in. The reviewer is an agent of its own (`reviewer`) in `steps` and `agents`. `tool_calls`
 counts the commands, file changes and other tools Codex used in that turn. `agents` sums the steps of
 each agent (planner, worker, worker-2, ...). `input` counts all input, cached or not: the input that
 isn't cached (`input` minus `cached`) is what costs the most.

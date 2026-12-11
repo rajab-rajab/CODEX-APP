@@ -91,22 +91,24 @@ def hidden_tests(task_folder: Path, project: Path, timeout: int = 300) -> tuple:
     return done.returncode == 0, tail
 
 
-def before_review(task_folder: Path, project: Path, base: Path, tree) -> "bool | None":
-    """Would the run have passed without the planner's review? The hidden tests on the project as it was
-    before the review (the git tree the app recorded), in a folder of its own. None when there is no tree
-    (single mode, or no review step)."""
+def before_review(task_folder: Path, project: Path, base: Path, tree) -> tuple:
+    """Would the run have passed without the planner's review? (True/False, "") from the hidden tests on the
+    project as it was before the review (the git tree the app recorded), in a folder of its own; (None, why)
+    when that can't be told (no tree: single mode, or no review step)."""
     if not tree:
-        return None
+        return None, ""
     copy = base / "before-review"
     index = base / "before-review.index"
     env = {**os.environ, "GIT_INDEX_FILE": str(index)}  # a separate index: the project's own stays as it is
     try:
         for args in (["read-tree", tree], ["checkout-index", "-a", f"--prefix={copy.as_posix()}/"]):
             subprocess.run(["git", *args], cwd=project, capture_output=True, check=True, env=env,
-                           stdin=subprocess.DEVNULL)
-    except (subprocess.CalledProcessError, OSError):
-        return None
-    return hidden_tests(task_folder, copy)[0]
+                           stdin=subprocess.DEVNULL, text=True, encoding="utf-8", errors="replace")
+    except subprocess.CalledProcessError as e:
+        return None, f"git {e.cmd[1]} failed: {' '.join((e.stderr or '').split())[:200]}"
+    except OSError as e:
+        return None, f"git didn't run: {e}"
+    return hidden_tests(task_folder, copy)[0], ""
 
 
 def check_task(name: str, folder: Path) -> list:
@@ -164,7 +166,9 @@ def run_one(name: str, data: dict, folder: Path, mode: str, repeat: int, work: P
         error = f"stopped after {timeout} s"
     seconds = round(time.monotonic() - started, 1)
     passed, tests = hidden_tests(folder, project)
-    before = before_review(folder, project, base, result.get("before_review_tree"))
+    before, unchecked = before_review(folder, project, base, result.get("before_review_tree"))
+    if result.get("review") and before is None:
+        unchecked = result.get("before_review_error") or unchecked or "the app recorded no project state"
     tokens = result.get("tokens") or {}
     return {"task": name, "mode": mode, "repeat": repeat, "passed": passed, "app_ok": bool(result.get("ok")),
             "error": error or result.get("error"), "seconds": result.get("seconds") or seconds,
@@ -174,7 +178,8 @@ def run_one(name: str, data: dict, folder: Path, mode: str, repeat: int, work: P
             "cost_usd": result.get("cost_usd"), "models": sorted(tokens),
             "by_step": by_step(result.get("steps") or []), "agents": result.get("agents") or {},
             "review": result.get("review"), "review_reason": result.get("review_reason"),
-            "passed_before_review": before,
+            "passed_before_review": before, "before_review_tree": result.get("before_review_tree"),
+            "not_checked_because": unchecked if before is None and result.get("review") else None,
             "files_changed": [f["path"] for f in result.get("files_changed") or []],
             "hidden_tests": tests if not passed else ""}
 
@@ -298,6 +303,7 @@ def markdown(runs: list, rows: list, tasks: list, when: str, app_version: str) -
         if reasons:
             out += ["", "Why each review ran or was skipped:", ""]
             out += [f"- {r['task']} ({r['mode']}, run {r['repeat']}): {r['review']}, {r['review_reason']}"
+                    + (f" (not checked: {r['not_checked_because']})" if r.get("not_checked_because") else "")
                     for r in reasons]
     failed = [r for r in runs if not r["passed"]]
     if failed:

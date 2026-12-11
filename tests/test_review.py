@@ -117,10 +117,14 @@ def test_small_change_with_passing_tests_skips_the_review(tmp_path):
 ])
 def test_a_fresh_reviewer_checks_it_otherwise(tmp_path, turn, settings, reason):
     notices = []
-    codex = FakeCodex({1: [answer("1. Fix add in calc.py")], 2: [turn], 3: [verdict()]})
+    # A worker that ran no tests is asked to run them first; here it finds none.
+    codex = FakeCodex({1: [answer("1. Fix add in calc.py")], 2: [turn, answer("This project has no tests.")],
+                       3: [verdict()]})
     mode = DualMode(codex, sdk, tmp_path, Settings(**settings), on_event=lambda a, k, t: notices.append(t))
     mode.run("fix add in calc.py")
     assert mode.review_outcome == "approved" and mode.review_reason == reason
+    asked = any("didn't run the tests; asking it to run them" in n for n in notices)
+    assert asked == ("ran no test command" in reason)
     assert any(f"A reviewer is checking the work: {reason}." in n for n in notices)
     reviewer_start, review = codex.started[2], codex.turns[-1]
     assert review["thread"] == "thr_3" and reviewer_start["model"] == Settings().planner_model
@@ -130,6 +134,30 @@ def test_a_fresh_reviewer_checks_it_otherwise(tmp_path, turn, settings, reason):
     assert "THE WORKER'S TEST RUNS" in review["text"]
     assert review["options"]["effort"] == "medium"  # one level below the planner's high
     assert [t["thread"] for t in codex.turns].count("thr_1") == 1  # the planner only planned
+
+
+def test_a_worker_that_ran_no_tests_runs_them_and_the_review_is_skipped(tmp_path):
+    codex = FakeCodex({1: [answer("1. Fix calc.py")], 2: [worker_turn(command=None), worker_turn(text="3 passed.")]})
+    mode = DualMode(codex, sdk, tmp_path, Settings())
+    report = mode.run("fix add in calc.py")
+    assert codex.turns[2]["thread"] == "thr_2" and codex.turns[2]["text"] == modes.RUN_THE_TESTS
+    assert len(codex.started) == 2 and mode.review_outcome == "skipped"  # no reviewer was needed
+    assert "AFTER BEING ASKED TO RUN THE TESTS:\n3 passed." in report
+
+
+def test_no_test_request_when_the_review_runs_anyway(tmp_path):
+    codex = FakeCodex({1: [answer("1. Fix calc.py")], 2: [worker_turn(command=None, lines=50)], 3: [verdict()]})
+    mode = DualMode(codex, sdk, tmp_path, Settings(review_max_lines=20))
+    mode.run("fix add in calc.py")
+    assert [t["thread"] for t in codex.turns].count("thr_2") == 1 and mode.review_outcome == "approved"
+
+
+def test_inner_command():
+    pwsh = '"C:\\Program Files\\PowerShell\\7\\pwsh.exe" -NoProfile -Command \'py -m pytest -q\''
+    assert modes.inner_command(pwsh) == "py -m pytest -q"
+    assert modes.inner_command("/bin/bash -lc 'npm test'") == "npm test"
+    assert modes.inner_command("git status") == "git status"
+    assert modes.test_runs([{"command": pwsh, "exit_code": 0}])  # still recognised as a test run
 
 
 def test_review_model_and_the_planners_own_review(tmp_path):
@@ -195,11 +223,38 @@ def test_locked_files_are_given_back_before_the_record(tmp_path, monkeypatch):
     calls = []
     monkeypatch.setattr(perms, "applies", lambda: True)
     monkeypatch.setattr(perms, "check_and_repair", lambda folder: calls.append(("repair", folder)) or ([], []))
-    monkeypatch.setattr(undo, "snapshot", lambda root: calls.append(("snapshot", root)) or "tree1")
+    monkeypatch.setattr(undo, "snapshot_why", lambda root: calls.append(("snapshot", root)) or ("tree1", ""))
     codex = FakeCodex({1: [answer("plan")], 2: [worker_turn()]})
     mode = DualMode(codex, sdk, tmp_path, Settings())
     mode.run("fix add in calc.py")
-    assert calls == [("repair", tmp_path), ("snapshot", tmp_path)] and mode.before_review_tree == "tree1"
+    assert calls and calls == [("repair", tmp_path), ("snapshot", tmp_path)] * (len(calls) // 2)  # repair first, always
+    assert mode.before_review_tree == "tree1" and mode.before_review_error is None
+
+
+def test_changes_made_by_commands_reach_the_reviewer(tmp_path):
+    root = tmp_path / "p"
+    root.mkdir()
+    git(root, "init", "-q")
+    (root / "calc.py").write_text("x = 1\n", encoding="utf-8")
+    git(root, "add", "-A")
+    git(root, "commit", "-q", "-m", "start")
+
+    class WritingCodex(FakeCodex):  # the worker's turn writes a file the way a command would: no diff event
+        def thread_start(self, **options):
+            thread = super().thread_start(**options)
+            if thread.id == "thr_2":
+                turn = thread.turn
+                def write_then_turn(text, **o):
+                    (root / "calc.py").write_text("x = 2\n", encoding="utf-8")
+                    return turn(text, **o)
+                thread.turn = write_then_turn
+            return thread
+
+    codex = WritingCodex({1: [answer("1. plan")], 2: [ran("py -m pytest -q", code=1) + answer("Done.")], 3: [verdict()]})
+    mode = DualMode(codex, sdk, root, Settings())
+    mode.run("set x to 2")
+    review = codex.turns[-1]["text"]
+    assert "+x = 2" in review and "no file changes" not in review
 
 
 # --- team mode ----------------------------------------------------------------------------------------
@@ -264,10 +319,13 @@ def test_bench_tests_the_project_before_the_review(tmp_path):
     import shutil
     shutil.copytree(folder / "solution", project, dirs_exist_ok=True)
     solved = undo.snapshot(project)
-    assert bench.before_review(folder, project, base, solved) is True
+    assert bench.before_review(folder, project, base, solved) == (True, "")
     shutil.rmtree(base / "before-review")
-    assert bench.before_review(folder, project, base, unsolved) is False
-    assert bench.before_review(folder, project, base, None) is None
+    assert bench.before_review(folder, project, base, unsolved) == (False, "")
+    assert bench.before_review(folder, project, base, None) == (None, "")
+    shutil.rmtree(base / "before-review")
+    passed, why = bench.before_review(folder, project, base, "0" * 40)  # a tree git doesn't have
+    assert passed is None and why.startswith("git read-tree failed")
     assert (project / "stats.py").read_text(encoding="utf-8") == (folder / "solution" / "stats.py").read_text(
         encoding="utf-8")  # the project itself is left as it was
 
