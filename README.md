@@ -721,9 +721,9 @@ the daily notice show what's new: the CHANGELOG entries of every version between
 
 **How engine updates are kept safe:**
 
-- `requirements.txt` sets the engine versions this app version works with (`openai-codex>=0.171,<0.200`).
-  A future engine that changes its programming interface isn't installed until you widen the range
-  after testing it. `--version` tells you when a newer engine exists outside the range.
+- `requirements.txt` pins the one engine version this app version is known to work with
+  (`openai-codex==0.172.0`, the version used for real tasks and the benchmark). `--update` installs exactly
+  that version, so a new engine never arrives untested. `--version` tells you when a newer engine exists.
 - After installing a new engine, the app runs its self-test on it (`--selftest`: everything the app
   uses, no model turn, nothing billed). If anything fails, the previous version is put back.
 - An app update is refused while you have uncommitted changes to the app's own files.
@@ -735,7 +735,8 @@ the daily notice show what's new: the CHANGELOG entries of every version between
 2. Add a `CHANGELOG.md` entry.
 3. Commit and push.
 
-To allow a newer engine, test it, then widen the range in `requirements.txt` in that same release.
+To move to a newer engine, test it (including `py main.py --selftest` with a signed-in Codex), then change
+the pin in `requirements.txt` in that same release.
 
 ## Files
 
@@ -792,7 +793,7 @@ Four GitHub workflows keep the app safe:
 | Workflow | When | What it does |
 |---|---|---|
 | `tests.yml` | Every pull request and push to `main` | All tests on Windows and Linux, the offline part of `--selftest`, and a coverage report (which code no test runs) on Linux |
-| `engine-watch.yml` | Every Monday, or by hand | Installs the newest Codex engine, even one the app doesn't accept yet, and runs all tests and the offline self-test with it on Windows and Linux. If they pass and the engine is outside the accepted range, it opens a pull request that widens the range up to the next minor version. If they fail, it opens an issue |
+| `engine-watch.yml` | Every Monday, or by hand | Installs the newest Codex engine, even one the app doesn't accept yet, and runs all tests and the offline self-test with it on Windows and Linux. If they pass and the engine isn't the pinned one, it opens a pull request that moves the pin to it. If they fail, it opens an issue |
 | `bench.yml` | Only when you start it (Actions > benchmark > Run workflow) | The benchmark (see "Benchmark") with real model runs, so it is billed; it needs an `OPENAI_API_KEY` repository secret. The results are in the run's summary and kept as an artifact |
 | `release.yml` | A push to `main` that raises the version | Publishes a GitHub Release `vX.Y.Z` with that version's CHANGELOG entry as its notes |
 

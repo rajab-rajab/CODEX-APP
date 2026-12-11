@@ -4,8 +4,8 @@
                                                          whether requirements.txt already accepts it
     python .github/scripts/engine_watch.py widen VERSION  rewrites requirements.txt so it accepts VERSION
 
-The range is widened only up to the next minor version (0.205.3 -> "<0.206"), so every new minor
-version gets its own weekly test before it is accepted."""
+A pinned engine ("==0.172.0") is moved to exactly VERSION. A range is widened only up to the next minor
+version (0.205.3 -> "<0.206"), so every new minor version gets its own weekly test before it is accepted."""
 
 import json
 import re
@@ -43,8 +43,11 @@ def requirement_line(text: str) -> str:
 
 
 def widened(line: str, version: Version) -> str:
-    """The requirement with its upper bound moved to just above `version`'s minor version."""
+    """The requirement accepting `version`: a pin ("==") moves to exactly `version`; a range gets its upper
+    bound moved to just above `version`'s minor version."""
     spec = Requirement(line).specifier
+    if any(s.operator in ("==", "===") for s in spec):
+        return f"{PACKAGE}=={version}"
     lower = next((s for s in spec if s.operator == ">="), None)
     upper = f"<{version.major}.{version.minor + 1}"
     return f"{PACKAGE}{lower},{upper}" if lower else f"{PACKAGE}{upper}"

@@ -1,5 +1,6 @@
-# The Codex engine. The range says which engine versions this app version is known to work with;
-# `py main.py --update` installs the newest version inside it. Widen it after testing a new engine.
-openai-codex>=0.171,<0.200
+# The Codex engine, pinned to the one version this app version is known to work with (used for real
+# tasks and the benchmark). `py main.py --update` installs exactly this version. To move to a newer engine,
+# test it, then change the pin (the weekly engine-watch workflow opens a pull request for that).
+openai-codex==0.172.0
 packaging
 pytest
