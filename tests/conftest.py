@@ -7,6 +7,7 @@ copied clone pushes to its own copied "GitHub", never to the template or anywher
 
 import os
 import shutil
+import sys
 import subprocess
 from pathlib import Path
 
@@ -24,11 +25,26 @@ def _ignore_vanished(src, names):
     return [n for n in names if not os.path.exists(os.path.join(src, n))]
 
 
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))  # main.py lives at the top of the repository
+
+
 @pytest.fixture(autouse=True)
-def _memory_in_tmp(tmp_path, monkeypatch):
-    """Memory notes never go to the real ~/.codex-app/memory.json during tests."""
-    from codex_app import memory
-    monkeypatch.setattr(memory, "_file", lambda: tmp_path / "memory-home" / "memory.json")
+def _app_home_in_tmp(tmp_path, monkeypatch):
+    """No test ever reads or writes the real ~/.codex-app (CODEX_APP_HOME).
+
+    config.APP_HOME is read when the app starts, and two modules copied it at import time (main.py and
+    sessions.py), so all three are pointed at a per-test folder. The other modules (costs, prefs, memory,
+    schedule, plugins, browser, export) read config.APP_HOME each time. CODEX_APP_HOME is set too, for any
+    program a test starts. A test may still point them somewhere else with its own monkeypatch."""
+    import main
+    from codex_app import config, sessions
+    home = tmp_path / "codex-app-home"
+    for module in (config, sessions, main):
+        monkeypatch.setattr(module, "APP_HOME", home)
+    monkeypatch.setenv("CODEX_APP_HOME", str(home))
+    return home
 
 
 @pytest.fixture(scope="session")
