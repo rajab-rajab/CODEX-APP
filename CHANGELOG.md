@@ -2,6 +2,12 @@
 
 What changed in each version of Codex App. `/update` shows the new entries before it updates.
 
+## Unreleased
+
+- **Single mode checks that Codex tested its change.** After a task that changed files, Codex is asked
+  once to run the tests if it ran none, or to fix them if the last run failed. Same conversation, so the
+  extra turn reads mostly from the cache; a `test` step in `--json`. `CODEX_APP_SINGLE_TESTS=no` turns it off.
+
 ## 1.22.1 (2026-12-11)
 
 - **The Codex engine is pinned to 0.172.0**, the version used for real tasks and the benchmark, instead

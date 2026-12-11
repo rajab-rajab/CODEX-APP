@@ -69,6 +69,7 @@ class Settings:
     # Models come from Codex's own list (/models). gpt-6.2-sol is Codex's default coding model.
     single_model: str = "gpt-6.2-sol"
     single_effort: str = "medium"
+    single_tests: bool = True      # single mode: ask Codex once to run the tests it skipped, or fix ones that failed
 
     # B) Dual model mode: a planner plans and reviews, a worker does the work.
     planner_model: str = "gpt-6.2-astra"   # Codex: "most capable model for complex coding"
@@ -118,6 +119,7 @@ class Settings:
         s = cls()
         s.single_model = _env("CODEX_APP_MODEL", s.single_model)
         s.single_effort = _env("CODEX_APP_EFFORT", s.single_effort)
+        s.single_tests = _env_bool("CODEX_APP_SINGLE_TESTS", s.single_tests)
         s.planner_model = _env("CODEX_APP_PLANNER_MODEL", s.planner_model)
         s.planner_effort = _env("CODEX_APP_PLANNER_EFFORT", s.planner_effort)
         s.worker_model = _env("CODEX_APP_WORKER_MODEL", s.worker_model)

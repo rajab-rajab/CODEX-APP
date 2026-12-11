@@ -33,6 +33,10 @@ In dual and team mode:
 - **A worker that ran no tests is asked to run them** before a review in `auto`, when passing tests would
   let the review be skipped (a small change that isn't a web page). That turn is on the worker's cheaper
   model; it shows as a `test` step. A bigger change or a web page is reviewed anyway, so it isn't asked.
+- **Single mode checks that Codex tested its change.** After a task that changed files, if Codex ran no
+  tests it is asked once to run them; if its last test run failed, it is asked once to fix that. It's the
+  same conversation, so the extra turn reads mostly from the cache; it shows as a `test` step
+  (`CODEX_APP_SINGLE_TESTS=no` turns it off). Chat and maths messages are never checked.
 - **The reviewer sees every change**, also files the worker's commands wrote (a script, a formatter):
   the app takes the diff from git, not only from Codex's record of its edits, which leaves those out.
 - **The review runs at a lower effort than the plan**: one level below the planner's (`high` -> `medium`),
@@ -568,6 +572,7 @@ Each conversation's Codex thread IDs are saved in `C:\Users\<you>\.codex-app\ses
 |---|---|---|
 | `CODEX_APP_MODEL` | `gpt-6.2-sol` | Single mode model |
 | `CODEX_APP_EFFORT` | `medium` | Single mode effort: `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`, `ultra` |
+| `CODEX_APP_SINGLE_TESTS` | `yes` | Single mode: ask Codex once to run the tests it skipped, or to fix tests that failed |
 | `CODEX_APP_PLANNER_MODEL` | `gpt-6.2-astra` | Dual mode planner |
 | `CODEX_APP_PLANNER_EFFORT` | `high` | Planner effort |
 | `CODEX_APP_WORKER_MODEL` | `gpt-6.2-sol` | Dual mode worker |
@@ -681,7 +686,8 @@ model has a price (`/prices`). `--goal` works with `--json` too.
 
 `steps` lists every turn of the task in the order they ended, with what it used: `task` in single mode;
 `plan`, `work`, `review` and `fix` in dual and team mode (each team worker's part is a `work` step), and
-`test` when a worker that ran no tests was asked to run them; `browser check` for the browser check;
+`test` when a worker that ran no tests was asked to run them (in single mode also when Codex was asked to
+fix tests that failed); `browser check` for the browser check;
 `answer` for a chat message; `goal` for `/goal`. In dual and team mode, `review` says how the planner's
 review went (`skipped`, `approved`, `changes needed`, `no verdict`), `review_reason` why it ran or was
 skipped, and `before_review_tree` is the project just before it, as a git tree id
