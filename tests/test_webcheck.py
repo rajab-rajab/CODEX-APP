@@ -128,8 +128,9 @@ def test_a_web_change_is_looked_at_before_the_verdict(tmp_path):
 
 def test_no_check_for_other_changes_or_when_off(tmp_path):
     site(tmp_path)
-    for settings, diff in ((Settings(fresh_review=False), "--- a/app.py\n+++ b/app.py\n"),
-                           (Settings(browser_check=False, fresh_review=False), "--- a/index.html\n+++ b/index.html\n")):
+    for settings, diff in ((Settings(fresh_review=False, planner_review="always"), "--- a/app.py\n+++ b/app.py\n"),
+                           (Settings(browser_check=False, fresh_review=False, planner_review="always"),
+                            "--- a/index.html\n+++ b/index.html\n")):
         codex = FakeCodex({1: [answer("plan"), answer(json.dumps({"verdict": "APPROVED", "summary": "ok",
                                                                    "fixes": []}))],
                            2: [worker_turn(diff)]})

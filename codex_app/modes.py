@@ -88,7 +88,8 @@ WORKER_INSTRUCTIONS = """\
 You are the WORKER in a two-model coding team. A PLANNER model gives you a plan and reviews your work.
 {rules}
 - Carry out the plan. If a step is wrong for the code you find, adapt it and say why.
-- Run the verification commands from the plan.
+- Run the project's tests (the verification commands from the plan) before you finish, and say in your
+  report which commands you ran and what they showed.
 - Finish with a report: files changed, commands run with their results, any change from the plan,
   anything unfinished."""
 
@@ -393,10 +394,32 @@ TEST_COMMAND = re.compile(
     r"\b(pytest|py\.test|unittest|tox|nox|(npm|pnpm|yarn|bun)( run)? test|jest|vitest|mocha|go test|cargo test|"
     r"mvnw?\S* test|gradlew?\S* test|dotnet test|rspec|phpunit|ctest|make (test|check))\b", re.IGNORECASE)
 TEST_OUTPUT_LIMIT = 6_000  # characters of the worker's test output given to the planner
+RUN_THE_TESTS = """\
+You didn't run the project's tests. Run them now, with the commands the project uses (the plan names them),
+fix anything they show is broken, and report the commands you ran and what they showed. If the project has
+no tests, say so."""
+
+
+# Codex runs every command through a shell: "C:\...\pwsh.exe" -Command '...' on Windows, bash -lc '...'
+# elsewhere. inner_command() is the command the model wrote, for messages.
+_SHELL_WRAPPER = re.compile(
+    r"""^\s*(?:"[^"]*?(?:pwsh|powershell)(?:\.exe)?"|\S*?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-\w+\s+)*?-(?:Command|c)\s+(.*)$"""
+    r"""|^\s*\S*?(?:bash|zsh|sh)\s+-l?c\s+(.*)$""", re.IGNORECASE | re.DOTALL)
+
+
+def inner_command(command) -> str:
+    command = str(command or "").strip()
+    found = _SHELL_WRAPPER.match(command)
+    if not found:
+        return command
+    inner = (found.group(1) or found.group(2) or "").strip()
+    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "'\"":
+        inner = inner[1:-1]
+    return inner.strip() or command
 
 
 def _short_command(command, limit: int = 60) -> str:
-    command = " ".join(str(command).split())
+    command = " ".join(inner_command(command).split())
     return command if len(command) <= limit else command[:limit - 3] + "..."
 
 
@@ -425,7 +448,8 @@ def test_report(commands, title: str = "THE WORKER'S TEST RUNS") -> str:
     for c in reversed(runs[-4:]):  # the latest runs first, so they fit
         out = str(c.get("output", ""))[-left:] if left > 0 else ""
         left -= len(out)
-        shown.append(f"$ {c.get('command', '')}\nexit code {c.get('exit_code')}" + (f"\n{out}" if out else ""))
+        shown.append(f"$ {inner_command(c.get('command', ''))}\nexit code {c.get('exit_code')}"
+                     + (f"\n{out}" if out else ""))
     return (f"{title} (the commands Codex recorded, their exit codes and the end of their output):\n```text\n"
             + "\n\n".join(reversed(shown)) + "\n```")
 
@@ -517,20 +541,34 @@ class DualMode(_Mode):
         return parse_verdict(review), review
 
     def _review_loop(self, report: str, diff_text: str, fix_worker: CodexAgent, commands=(), raw_diff: str = "",
-                     tests: str = "", must_review: str = "") -> str:
+                     tests: str = "", must_review: str = "", start_tree=None) -> str:
         """Planner checks the work; sends it back to fix_worker up to max_review_rounds times. It skips the
         review when skip_review says so, and then the worker's report is the answer.
         commands, raw_diff: what the worker ran and changed, for that decision. tests: the worker's test runs
         for the planner. must_review: why the planner reviews even when reviews are off ("" if no reason)."""
-        # Files a worker's commands wrote can be locked to Codex's sandbox, and git (the record below, and
-        # the benchmark's check of it) can't read them: give them back first (see perms.py).
-        self._fix_permissions(self.root)
-        try:
-            self.before_review_tree = undo.snapshot(self.root)  # the benchmark tests this too: did the review help?
-        except Exception:
-            self.before_review_tree = None
         if not must_review and report.startswith(("[Codex could not finish", "[Stopped")):
             must_review = "the worker didn't finish"
+        if (self.settings.planner_review == "auto" and not must_review and (raw_diff or "").strip()
+                and not test_runs(commands) and changed_lines(raw_diff) <= self.settings.review_max_lines
+                and not self._web_change(raw_diff)):
+            # Passing tests would let the review be skipped, and the worker running them on its own (cheaper)
+            # model costs less than a review. A bigger change or a web page is reviewed anyway: no need to ask.
+            self._notice(f"{fix_worker.name.capitalize()} didn't run the tests; asking it to run them.")
+            fix_worker.step = "test"
+            before = self._project_tree()[0]
+            again = fix_worker.send(RUN_THE_TESTS)
+            commands = [*commands, *fix_worker.last_commands]
+            report = f"{report}\n\nAFTER BEING ASKED TO RUN THE TESTS:\n{again}"
+            more = self._changes(before, fix_worker.last_diff)
+            if more.strip():
+                raw_diff = (undo.tree_diff(self.root, start_tree, self._project_tree()[0]) if start_tree else "") \
+                    or f"{raw_diff}\n{more}"
+                diff_text = changes_for_review(raw_diff) if diff_text else diff_text
+            tests = "\n\n".join(t for t in (tests, test_report(
+                fix_worker.last_commands, "THE WORKER'S TEST RUNS (when asked to run the tests)")) if t)
+        # The project as it is before the review: the benchmark tests it too (did the review help?).
+        self.before_review_tree, why = self._project_tree()
+        self.before_review_error = None if self.before_review_tree else why
         skip, self.review_reason = self.review_decision(commands, raw_diff, must_review)
         if skip:
             self.review_outcome = "skipped"
@@ -558,9 +596,10 @@ class DualMode(_Mode):
             if round_number:
                 self._notice(f"{fix_worker.name.capitalize()} is fixing what the planner found (round {round_number}).")
                 fix_worker.step = "fix"
+                before = self._project_tree()[0]
                 report = fix_worker.send(f"THE PLANNER REVIEWED THE WORK AND ASKS FOR CHANGES:\n{review}\n\n"
                                          "Make these fixes.")
-                diff_text = changes_for_review(fix_worker.last_diff)
+                diff_text = changes_for_review(self._changes(before, fix_worker.last_diff))
                 tests = test_report(fix_worker.last_commands, "THE WORKER'S TEST RUNS (in this fix)")
             seen = self.browser_check(report, diff_text, fix_worker.last_diff if round_number else "")
             if round_number:
@@ -621,6 +660,26 @@ class DualMode(_Mode):
         return True, (f"the worker's tests passed ({_short_command(runs[-1].get('command', ''))}) and the change "
                       f"is small ({lines} changed lines)")
 
+    def _project_tree(self) -> tuple:
+        """(git tree of the project folder now, or None; why not). Files the sandbox locked are given back
+        first, or git can't read them (see perms.py)."""
+        self._fix_permissions(self.root)
+        try:
+            return undo.snapshot_why(self.root)
+        except Exception as e:
+            return None, f"couldn't take a snapshot: {e}"
+
+    def _changes(self, before, recorded: str) -> str:
+        """What a worker changed since `before` (a tree from _project_tree), by git: Codex's own record of a
+        turn (`recorded`) only has the edits made with its edit tool, not files written by commands, so the
+        reviewer could be told "no changes". Codex's record when git can't tell."""
+        if before:
+            after = self._project_tree()[0]
+            if after:
+                # Files .gitignore leaves out aren't in a snapshot: Codex's record still has edits to them.
+                return (undo.tree_diff(self.root, before, after) if after != before else "") or recorded
+        return recorded
+
     def _fix_permissions(self, folder) -> None:
         """Windows: files the sandbox wrote in a worktree can be unreadable to git, which then can't merge
         them; give them back first (see perms.py)."""
@@ -643,6 +702,7 @@ class DualMode(_Mode):
         self.review_outcome = None      # skipped, approved, changes needed, no verdict (for --json)
         self.review_reason = None       # why the review ran or was skipped (for --json)
         self.before_review_tree = None  # the project before the review (for the benchmark)
+        self.before_review_error = None  # why that couldn't be recorded
         self._plan = ""                 # the plan, for a fresh reviewer
 
     def browser_check(self, *diffs: str) -> str:
@@ -698,12 +758,13 @@ class DualMode(_Mode):
 
         self._notice("Worker is carrying out the plan.")
         self.worker.step = "work"
+        start = self._project_tree()[0]
         # The worker sees the user's images and files with its instructions too.
         report = self.worker.send(with_attachments(
             self.sdk, f"TASK:\n{task}\n\nPLAN FROM THE PLANNER:\n{plan}\n\nCarry out the plan.", attachments))
-        commands, diff = self.worker.last_commands, self.worker.last_diff
+        commands, diff = self.worker.last_commands, self._changes(start, self.worker.last_diff)
         return self._review_loop(report, changes_for_review(diff), self.worker, commands=commands, raw_diff=diff,
-                                 tests=test_report(commands))
+                                 tests=test_report(commands), start_tree=start)
 
     def run_goal(self, objective: str, token_budget=None) -> str:
         worker = self.workers()[0]
@@ -882,6 +943,7 @@ class TeamMode(DualMode):
                 self._notice(f"Part {i + 1} -> worker-{b + 1}: {parts[i].get('title', '')} ({files})")
         for b in range(len(buckets)):
             self._worker(b)  # create them here, not on the worker threads
+        start = self._project_tree()[0]
         trees = self._open_worktrees(len(buckets))
         try:
             results, merge_notes = self._run_parts(task, parts, buckets, attachments, trees)
@@ -901,9 +963,9 @@ class TeamMode(DualMode):
                 else "a part wasn't merged" if merge_notes
                 else "a part failed" if any(r[1].startswith("[failed:") for r in results.values()) else "")
         commands = [c for i in sorted(results) for c in results[i][3]]
-        raw_diff = "\n".join(results[i][2] or "" for i in sorted(results))
+        raw_diff = self._changes(start, "\n".join(results[i][2] or "" for i in sorted(results)))
         return self._review_loop(f"(the team's reports, one per part)\n{report}", "", self._worker(0),
-                                 commands=commands, raw_diff=raw_diff, must_review=must)
+                                 commands=commands, raw_diff=raw_diff, must_review=must, start_tree=start)
 
     # --- worktrees: each worker in its own copy of the project (see worktrees.py) ------------------
 
@@ -948,6 +1010,7 @@ class TeamMode(DualMode):
         def work(b: int, bucket: list) -> None:
             worker, tree = self._worker(b), (trees[b] if trees else None)
             before = tree.base if tree else None
+            solo = tree is None and len(buckets) == 1  # alone in the project folder: git can measure each part
             worker.step = "work"
             for n, i in enumerate(bucket):
                 part = parts[i]
@@ -956,8 +1019,11 @@ class TeamMode(DualMode):
                          f"your part: {', '.join(part.get('files') or []) or 'as the instructions say'}.")
                 text = f"TASK (the whole job):\n{task}\n\nYOUR PART ({part.get('title', '')}):\n{part['instructions']}{where}"
                 try:
+                    part_start = self._project_tree()[0] if solo else None
                     report = worker.send(with_attachments(self.sdk, text, attachments if n == 0 else ()))
                     diff, commands = worker.last_diff, list(worker.last_commands)
+                    if solo:
+                        diff = self._changes(part_start, diff)
                     if tree:  # git's exact diff for this part, from the worker's own copy
                         self._fix_permissions(tree.path)  # git must be able to read what the worker wrote
                         now = tree.tree()

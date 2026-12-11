@@ -53,17 +53,38 @@ class _TempIndex:
 
 def snapshot(root: Path) -> Optional[str]:
     """A git tree id holding every file of the repository as it is now, or None without git."""
+    return snapshot_why(root)[0]
+
+
+def snapshot_why(root: Path) -> tuple:
+    """(tree id, "") or (None, why it couldn't be taken): git's own message, for --json and the benchmark."""
     top = git_top(root)
     if top is None:
-        return None
-    with _TempIndex() as index:
-        has_head = _git(top, "rev-parse", "--verify", "-q", "HEAD").returncode == 0
-        start = _git(top, "read-tree", "HEAD" if has_head else "--empty", env=index.env)
-        added = _git(top, "add", "-A", "--", ".", env=index.env)
-        tree = _git(top, "write-tree", env=index.env)
-    if start.returncode or added.returncode or tree.returncode:
-        return None
-    return tree.stdout.strip() or None
+        return None, "not a git project (or git is missing)"
+    try:
+        with _TempIndex() as index:
+            has_head = _git(top, "rev-parse", "--verify", "-q", "HEAD").returncode == 0
+            start = _git(top, "read-tree", "HEAD" if has_head else "--empty", env=index.env)
+            added = _git(top, "add", "-A", "--", ".", env=index.env)
+            tree = _git(top, "write-tree", env=index.env)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        return None, f"git didn't run: {e}"
+    for step, done in (("git read-tree", start), ("git add", added), ("git write-tree", tree)):
+        if done.returncode:
+            said = " ".join((done.stderr or done.stdout or "").split())[:300]
+            return None, f"{step} failed: {said or 'exit code ' + str(done.returncode)}"
+    return (tree.stdout.strip() or None), ("" if tree.stdout.strip() else "git write-tree gave no tree")
+
+
+def tree_diff(root: Path, before: Optional[str], after: Optional[str]) -> str:
+    """The changes inside the project folder from one snapshot to another, as a unified diff ("" if either
+    is missing). Unlike Codex's own record of a turn, this also has files changed by commands."""
+    top = git_top(root)
+    if top is None or not before or not after:
+        return ""
+    rel = os.path.relpath(Path(root).resolve(), top.resolve())
+    done = _git(top, "diff", "--no-color", "--no-ext-diff", before, after, "--", *([] if rel == "." else [rel]))
+    return done.stdout if done.returncode == 0 else ""
 
 
 def changes(root: Path, tree: str) -> list[tuple[str, str]]:

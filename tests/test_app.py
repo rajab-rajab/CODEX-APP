@@ -483,7 +483,7 @@ def test_planner_reviews_the_workers_diff(tmp_path):
     diff = "--- a/calc.py\n+++ b/calc.py\n-a - b\n+a + b\n"
     worker_turn = [ev("turn/diff/updated", diff=diff)] + answer("Changed calc.py.")
     codex = FakeCodex({1: [answer("1. Fix add"), answer("VERDICT: APPROVED")], 2: [worker_turn]})
-    DualMode(codex, sdk, tmp_path, Settings(fresh_review=False)).run("fix add")
+    DualMode(codex, sdk, tmp_path, Settings(fresh_review=False, planner_review="always")).run("fix add")
     review_request = codex.turns[2]["text"]
     assert "THE WORKER'S CHANGES:" in review_request and "+a + b" in review_request
 

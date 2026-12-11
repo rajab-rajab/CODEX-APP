@@ -2,6 +2,18 @@
 
 What changed in each version of Codex App. `/update` shows the new entries before it updates.
 
+## Unreleased
+
+- **Dual and team: a worker that ran no tests is asked to run them** before the review, when passing
+  tests would let the review be skipped (a small change, not a web page). It's cheaper than a review on
+  the planner's model. In the 1.21.0 benchmark the review was never skipped on median-bug because the
+  worker never ran the tests. The worker's instructions now say to run them and report what they showed.
+- Fix: the reviewer could be told "Codex recorded no file changes by the worker" when the worker's commands
+  had changed files. The changes now come from git, before and after each worker turn.
+- Review reasons and test reports show the command the model wrote, not Codex's `pwsh` / `bash` wrapper.
+- `--json` adds `before_review_error`, why the project before the review couldn't be recorded. The
+  benchmark keeps that tree and says why a run was "not checked".
+
 ## 1.21.0 (2026-11-26)
 
 - **The review has a fresh, small conversation of its own** in dual and team mode: the task, the plan,
