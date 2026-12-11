@@ -712,7 +712,7 @@ Once a day, at start, the app checks both and tells you if something new is wait
 py main.py --update
 ```
 
-It updates the app first, then installs the newest Codex engine this app version accepts. Run it
+It updates the app first, then installs the Codex engine version this app version is pinned to. Run it
 while the app is closed: the engine can't be replaced while Codex is running.
 
 `/update` inside the app updates the app and says whether a new engine is waiting. It, `--version` and
@@ -724,6 +724,8 @@ the daily notice show what's new: the CHANGELOG entries of every version between
 - `requirements.txt` pins the one engine version this app version is known to work with
   (`openai-codex==0.172.0`, the version used for real tasks and the benchmark). `--update` installs exactly
   that version, so a new engine never arrives untested. `--version` tells you when a newer engine exists.
+  Since 1.22.1: when an app update changes the pin, the packages are installed again from
+  `requirements.txt`, which sets the engine to exactly the pinned version, also when you had a newer one.
 - After installing a new engine, the app runs its self-test on it (`--selftest`: everything the app
   uses, no model turn, nothing billed). If anything fails, the previous version is put back.
 - An app update is refused while you have uncommitted changes to the app's own files.
