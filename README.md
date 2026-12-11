@@ -680,12 +680,14 @@ undo snapshot in a git project, and from Codex's diffs without git. `cost_usd` i
 model has a price (`/prices`). `--goal` works with `--json` too.
 
 `steps` lists every turn of the task in the order they ended, with what it used: `task` in single mode;
-`plan`, `work`, `review` and `fix` in dual and team mode (each team worker's part is a `work` step);
-`browser check` for the browser check; `answer` for a chat message; `goal` for `/goal`. In dual and
-team mode, `review` says how the planner's review went (`skipped`, `approved`, `changes needed`, `no
-verdict`), `review_reason` why it ran or was skipped, and `before_review_tree` is the project just before
-it, as a git tree id (`before_review_error` says why, when it couldn't be recorded). Test commands are
-shown as the model wrote them, without the `pwsh` or `bash` wrapper Codex runs them in. The reviewer is an agent of its own (`reviewer`) in `steps` and `agents`. `tool_calls`
+`plan`, `work`, `review` and `fix` in dual and team mode (each team worker's part is a `work` step), and
+`test` when a worker that ran no tests was asked to run them; `browser check` for the browser check;
+`answer` for a chat message; `goal` for `/goal`. In dual and team mode, `review` says how the planner's
+review went (`skipped`, `approved`, `changes needed`, `no verdict`), `review_reason` why it ran or was
+skipped, and `before_review_tree` is the project just before it, as a git tree id
+(`before_review_error` says why, when it couldn't be recorded). Test commands are shown as the model
+wrote them, without the `pwsh` or `bash` wrapper Codex runs them in. The reviewer is an agent of its own
+(`reviewer`) in `steps` and `agents`. `tool_calls`
 counts the commands, file changes and other tools Codex used in that turn. `agents` sums the steps of
 each agent (planner, worker, worker-2, ...). `input` counts all input, cached or not: the input that
 isn't cached (`input` minus `cached`) is what costs the most.
@@ -781,7 +783,8 @@ To allow a newer engine, test it, then widen the range in `requirements.txt` in 
 py -m pytest -q
 ```
 
-The tests use a fake Codex: no key is needed and nothing is billed. Repositories the tests need are
+The tests use a fake Codex: no key is needed and nothing is billed. They never read or write your own
+`~/.codex-app`: each test gets a folder of its own for the app's data (`CODEX_APP_HOME`). Repositories the tests need are
 built once per run and copied for each test, so the suite takes about 2 minutes on Windows instead of 3.
 
 Four GitHub workflows keep the app safe:
@@ -836,7 +839,8 @@ py bench/run.py --modes single,dual --repeat 3 --tasks median-bug,two-fixes
   just before the planner's review. The report counts per mode the runs reviewed and skipped, passed
   before and after the review, rescued (failed before, passed after) and broken (the other way), so you
   can see whether the review is worth what it costs. Under the table, each run says why its review ran
-  or was skipped.
+  or was skipped. A run that can't be checked (the app couldn't record the project before the review)
+  is counted as "not checked", with the reason, and the results keep the recorded tree.
 - **Costs.** Runs are billed like any task: 18 runs for all six tasks in all three modes. Memory, the
   browser check, the update check and the finish signal are off, and app data goes to a temporary folder,
   so your notes and `/stats` stay as they were. `--power high` runs every mode at a higher power level, and
