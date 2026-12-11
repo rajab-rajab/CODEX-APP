@@ -2,7 +2,7 @@
 
 What changed in each version of Codex App. `/update` shows the new entries before it updates.
 
-## Unreleased
+## 1.22.1 (2026-12-11)
 
 - **The Codex engine is pinned to 0.172.0**, the version used for real tasks and the benchmark, instead
   of any version from 0.171 up to 0.200. `py main.py --update` installs exactly that version, so a new
