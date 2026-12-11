@@ -1,7 +1,7 @@
 # Every Monday: try the newest Codex engine (openai-codex on PyPI), even one Codex App doesn't accept
 # yet, on Windows and Linux. All tests plus the offline self-test must pass with it.
-#  - Passes and outside the accepted range: opens a pull request that widens the range in
-#    requirements.txt (up to the next minor version).
+#  - Passes and not accepted yet: opens a pull request that moves the pin in requirements.txt to it
+#    (or, for a range, widens it up to the next minor version).
 #  - Fails: opens an issue saying which engine version broke what.
 #  - Already accepted and passing: nothing to do.
 # Uses the fake Codex: no OpenAI key, nothing billed. Can also be started by hand (Actions -> Run workflow).
@@ -89,7 +89,7 @@ jobs:
           gh pr create --base main --head "$branch" --title "Accept Codex engine $VERSION" --body \
             "The weekly engine check installed openai-codex $VERSION, which requirements.txt didn't accept yet (\`${{ needs.newest.outputs.range }}\`). All tests and the offline self-test passed with it on Windows and Linux: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-          This widens the range up to the next minor version. Before merging, run \`py main.py --selftest\` on a PC with $VERSION installed: the live checks need a signed-in Codex, so they don't run on GitHub. After merging, raise the app's version so installed copies pick it up with \`py main.py --update\`."
+          This moves the engine pin to $VERSION. Before merging, run \`py main.py --selftest\` on a PC with $VERSION installed: the live checks need a signed-in Codex, so they don't run on GitHub. After merging, raise the app's version so installed copies pick it up with \`py main.py --update\`."
 
   report:
     needs: [newest, test]
@@ -109,4 +109,4 @@ jobs:
           gh issue create --title "$title" --body \
             "The weekly engine check installed openai-codex $VERSION and the tests or the offline self-test failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
 
-          Accepted range now: \`${{ needs.newest.outputs.range }}\`. $( [ '${{ needs.newest.outputs.accepted }}' = 'true' ] && echo 'This version is INSIDE the accepted range, so py main.py --update would install it: its self-test should put the old engine back, but check soon.' || echo 'It is outside the accepted range, so nobody gets it until the range is widened.' )"
+          Accepted range now: \`${{ needs.newest.outputs.range }}\`. $( [ '${{ needs.newest.outputs.accepted }}' = 'true' ] && echo 'This version is INSIDE the accepted range, so py main.py --update would install it: its self-test should put the old engine back, but check soon.' || echo 'It is not accepted, so nobody gets it until the pin moves to it.' )"

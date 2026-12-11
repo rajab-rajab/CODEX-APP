@@ -193,7 +193,15 @@ def test_engine_watch_widens_to_the_next_minor_version():
     from packaging.version import Version
     assert watch.widened("openai-codex>=0.171,<0.200", Version("0.205.3")) == "openai-codex>=0.171,<0.206"
     assert watch.widened("openai-codex<0.200", Version("1.2.0")) == "openai-codex<1.3"
+    assert watch.widened("openai-codex==0.172.0", Version("0.177.1")) == "openai-codex==0.177.1"  # a pin moves
     assert watch.requirement_line("# engine\nopenai-codex>=0.171,<0.200  # range\npytest\n") == "openai-codex>=0.171,<0.200"
+
+
+def test_the_engine_is_pinned():
+    from packaging.requirements import Requirement
+    from codex_app import updater
+    spec = Requirement(updater.engine_requirement(Path(__file__).resolve().parents[1])).specifier
+    assert [s.operator for s in spec] == ["=="]  # exactly one engine version, so --update can't drift
 
 
 def test_workflows_are_valid_yaml():
