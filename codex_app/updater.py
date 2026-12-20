@@ -15,6 +15,7 @@ to the app's own files, so nothing you edited is overwritten."""
 
 import importlib.metadata
 import json
+import logging
 import re
 import subprocess
 import sys
@@ -26,6 +27,8 @@ from pathlib import Path
 from typing import Callable, Optional
 
 from . import __version__
+
+logger = logging.getLogger(__name__)
 
 APP_DIR = Path(__file__).resolve().parents[1]
 CHECK_EVERY = 24 * 3600  # seconds between automatic checks
@@ -332,6 +335,7 @@ def check_both(app_dir: Path = APP_DIR, engine: Optional[Callable[[], EngineStat
         try:
             results[index] = fn()
         except Exception:
+            logger.debug("Background update check failed.", exc_info=True)
             results[index] = None
 
     threads = [threading.Thread(target=run, args=(0, lambda: check(app_dir, timeout=timeout)), daemon=True),
@@ -361,7 +365,7 @@ def record_check(home: Path, now: Optional[float] = None) -> None:
         home.mkdir(parents=True, exist_ok=True)
         _stamp(home).write_text(json.dumps({"checked": time.time() if now is None else now}), encoding="utf-8")
     except OSError:
-        pass
+        logger.debug("Could not record the update-check timestamp.", exc_info=True)
 
 
 def gather_notice(app_dir: Path, engine: Optional[Callable[[], EngineStatus]] = None) -> tuple[Optional[str], bool]:
@@ -409,6 +413,7 @@ class BackgroundNotice:
         try:
             self._result = gather_notice(app_dir, engine)
         except Exception:
+            logger.debug("Background update notice failed.", exc_info=True)
             self._result = (None, False)
         finally:
             self._done.set()

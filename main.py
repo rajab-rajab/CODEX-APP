@@ -12,6 +12,7 @@ import argparse
 import collections
 import copy
 import json
+import logging
 import os
 import queue
 import re
@@ -28,11 +29,11 @@ from codex_app.config import APP_HOME, APPROVALS, EFFORT_LEVELS, PERMISSION_ALIA
     permission_name
 from codex_app.modes import INIT_TASK, MODES, make_reviewer, make_writer, project_instructions, review_task, \
     write_message
+from codex_app.ui import CYAN, GREEN, GREY, RED, RESET, YELLOW, InputPump, Screen, colour_diff
 
-GREY, CYAN, YELLOW, RED, GREEN, RESET = "\033[90m", "\033[36m", "\033[33m", "\033[31m", "\033[32m", "\033[0m"
+logger = logging.getLogger(__name__)
 
 IMAGE_TYPES = (".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp")
-DIFF_LINES_SHOWN = 80
 
 HELP = """Commands (most are the same as official Codex's):
   /mode single|dual|team  A) one model does everything, B) planner + worker,
@@ -98,106 +99,6 @@ HELP = """Commands (most are the same as official Codex's):
 While Codex works, type a message to steer it (added to what it's doing), /queue <task> to line up
 the next task, or /stop to stop it.
 Ctrl+C stops the current task too."""
-
-
-def colour_diff(diff: str, limit: int = DIFF_LINES_SHOWN) -> str:
-    lines = diff.rstrip("\n").splitlines()
-    out = []
-    for line in lines[:limit]:
-        if line.startswith(("+++", "---", "diff ", "index ")):
-            out.append(f"{GREY}{line}{RESET}")
-        elif line.startswith("@@"):
-            out.append(f"{CYAN}{line}{RESET}")
-        elif line.startswith("+"):
-            out.append(f"{GREEN}{line}{RESET}")
-        elif line.startswith("-"):
-            out.append(f"{RED}{line}{RESET}")
-        else:
-            out.append(line)
-    if len(lines) > limit:
-        out.append(f"{GREY}... {len(lines) - limit} more lines (/diff shows them all){RESET}")
-    return "\n".join(out)
-
-
-class Screen:
-    """Prints what the agents are doing."""
-
-    def __init__(self):
-        self.streaming_from = None
-        self.lock = threading.RLock()  # team mode: several agents report at the same time
-
-    def finish(self):
-        with self.lock:
-            if self.streaming_from:
-                print()
-                self.streaming_from = None
-
-    def event(self, agent: str, kind: str, text: str) -> None:
-        with self.lock:
-            self._event(agent, kind, text)
-
-    def _event(self, agent: str, kind: str, text: str) -> None:
-        if kind == "answer":
-            return  # a whole message, already shown as it was written
-        if kind == "text":
-            if self.streaming_from != agent:
-                self.finish()
-                print(f"\n{CYAN}[{agent}]{RESET} ", end="")
-                self.streaming_from = agent
-            print(text, end="", flush=True)
-            return
-        self.finish()
-        if kind == "thinking":
-            print(f"{GREY}  ({agent} thinking: {text.strip()[:160]}){RESET}")
-        elif kind == "tool":
-            print(f"{YELLOW}  > {agent}: {text}{RESET}")
-        elif kind == "tool_result":
-            print(f"{GREY}    {text[:160]}{RESET}")
-        elif kind == "tool_error":
-            print(f"{RED}    {text[:200]}{RESET}")
-        elif kind == "plan":
-            print(f"{CYAN}  {agent}'s plan:{RESET}")
-            for line in text.splitlines():
-                print(f"{CYAN}    {line}{RESET}")
-        elif kind == "diff":
-            print(f"{GREY}  {agent} changed:{RESET}\n{colour_diff(text)}")
-        elif kind == "notice":
-            print(f"{GREEN}* {text}{RESET}")
-
-    def ask(self, question: str) -> str:
-        self.finish()
-        return input(f"{YELLOW}{question}{RESET}")
-
-
-class InputPump:
-    """One thread reads every line you type, so you can type while Codex works (official Codex's
-    steering). While a task runs, a line goes to Codex as extra instructions, or answers an approval
-    question; otherwise it is the next message or command."""
-
-    def __init__(self, app, read=None):
-        self.app, self.read = app, read or (lambda: input())
-        self.lines: queue.Queue = queue.Queue()
-        threading.Thread(target=self._run, daemon=True).start()
-
-    def _run(self) -> None:
-        while True:
-            try:
-                line = self.read()
-            except (EOFError, KeyboardInterrupt, OSError, ValueError):
-                self.lines.put(None)
-                return
-            if not self.app.take_line(line):
-                self.lines.put(line)
-
-    def get(self, prompt: str = ""):
-        """The next line, or None when input has ended. Ctrl+C still works while waiting."""
-        if prompt:
-            print(prompt, end="", flush=True)
-        while True:
-            try:
-                return self.lines.get(timeout=0.2)
-            except queue.Empty:
-                continue
 
 
 LIMIT_FAILURES = {"usageLimitExceeded", "rateLimitExceeded", "sessionBudgetExceeded", "apiKeySpendLimitExceeded",
@@ -349,7 +250,7 @@ def sign_in(codex) -> bool:
         if getattr(codex.account(), "account", None):
             return True
     except Exception:
-        pass
+        logger.debug("Could not read the current Codex account; trying the API key fallback.", exc_info=True)
     key = os.environ.get("OPENAI_API_KEY", "").strip()
     if key:
         codex.login_api_key(key)  # the key goes to Codex's own sign-in store, never into a prompt

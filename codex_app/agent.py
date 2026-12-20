@@ -5,6 +5,7 @@ inside its sandbox. This class starts or resumes the thread, sends messages, and
 stream of events into short lines for the screen."""
 
 import itertools
+import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -12,6 +13,8 @@ from typing import Callable, Optional
 
 from . import approvals, engine, goals
 from .config import PRICES
+
+logger = logging.getLogger(__name__)
 
 # on_event(agent_name, kind, text). kinds: "text" (streamed answer), "thinking", "tool", "tool_result",
 # "tool_error", "plan" (Codex's checklist), "diff" (the turn's file changes), "notice".
@@ -290,7 +293,8 @@ class CodexAgent:
             try:
                 self.codex.thread_archive(self.thread_id)
             except Exception:
-                pass
+                logger.debug("Could not archive thread %s; continuing with a reset.", self.thread_id,
+                             exc_info=True)
         self.reset()
 
     def undo_turns(self, keep: int) -> None:
@@ -351,7 +355,7 @@ class CodexAgent:
                 try:
                     running.interrupt()
                 except Exception:
-                    pass
+                    logger.debug("Could not interrupt %s.", self.name, exc_info=True)
 
     def steer(self, message) -> bool:
         """Add instructions to the work Codex is doing right now (official Codex's steering).

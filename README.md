@@ -795,6 +795,10 @@ the pin in `requirements.txt` in that same release.
 py -m pytest -q
 ```
 
+For a single local command on Windows, run `powershell -ExecutionPolicy Bypass -File
+scripts/test.ps1`. It performs the dependency-free source check first and then runs pytest. The source check
+parses every Python file without writing `__pycache__` files, so it also works in restricted checkouts.
+
 The tests use a fake Codex: no key is needed and nothing is billed. They never read or write your own
 `~/.codex-app`: each test gets a folder of its own for the app's data (`CODEX_APP_HOME`). Repositories the tests need are
 built once per run and copied for each test, so the suite takes about 2 minutes on Windows instead of 3.

@@ -11,6 +11,7 @@ In every mode a chat or maths message (see profiles.py) is answered by one agent
 lets Codex work on its own until a goal is done."""
 
 import json
+import logging
 import os
 import re
 import sys
@@ -23,6 +24,12 @@ from contextlib import nullcontext
 from . import approvals, browser as browser_tool, perms, profiles, protect, undo, webcheck, worktrees
 from .agent import CodexAgent, Usage
 from .config import Settings
+from .review_utils import (FIX_THE_TESTS, REVIEW_DIFF_LIMIT, RUN_THE_TESTS, VERDICT_SCHEMA, changed_lines,
+                           changes_for_review, format_verdict, inner_command, parse_verdict,
+                           short_command as _short_command,
+                           test_report, test_runs, tests_passed)
+
+logger = logging.getLogger(__name__)
 
 
 def _python_hint() -> str:
@@ -288,7 +295,9 @@ class _Mode:
                     if agent.steer(text):
                         steered.append(agent.name)
                 except Exception:
-                    pass  # it finished just now, or Codex refused: nothing to steer
+                    # It may have finished between busy() and steer(); keep the UI responsive but retain
+                    # the details for users who enable debug logging.
+                    logger.debug("Could not steer %s; it may have finished.", agent.name, exc_info=True)
         return steered
 
     def usage(self) -> list[tuple[str, Usage]]:
@@ -380,121 +389,7 @@ class SingleMode(_Mode):
         self.agent.set_sandbox(sandbox_for(permission, self.sdk))
 
 
-_VERDICT = re.compile(r"VERDICT:\s*(APPROVED|CHANGES_NEEDED)", re.IGNORECASE)
 _NO_PLAN = re.compile(r"^\s*PLAN:\s*NONE\s*$", re.IGNORECASE | re.MULTILINE)
-
-# Codex's structured output: the planner's verdict as JSON, so it can't be missed or misread.
-VERDICT_SCHEMA = {
-    "type": "object",
-    "properties": {
-        "verdict": {"type": "string", "enum": ["APPROVED", "CHANGES_NEEDED"]},
-        "summary": {"type": "string", "description": "What you checked and what you found, briefly."},
-        "fixes": {"type": "array", "items": {"type": "string"},
-                  "description": "The concrete fixes the worker must make; empty when approved."},
-    },
-    "required": ["verdict", "summary", "fixes"],
-    "additionalProperties": False,
-}
-
-REVIEW_DIFF_LIMIT = 40_000  # characters of the worker's diff given to the planner (about 10,000 tokens)
-
-
-def changes_for_review(diff: str, limit: int = REVIEW_DIFF_LIMIT) -> str:
-    """The worker's diff for the planner, so it can check the changes without re-reading every file."""
-    diff = (diff or "").strip()
-    if not diff:
-        return "THE WORKER'S CHANGES: Codex recorded no file changes in this turn."
-    if len(diff) > limit:
-        cut = diff[:limit].rsplit("\n", 1)[0]
-        return (f"THE WORKER'S CHANGES (cut short at {limit:,} of {len(diff):,} characters; read the files for "
-                f"the rest):\n```diff\n{cut}\n```")
-    return f"THE WORKER'S CHANGES:\n```diff\n{diff}\n```"
-
-
-# Commands that run a project's tests. A worker's tests "passed" when the last of these exited with 0.
-TEST_COMMAND = re.compile(
-    r"\b(pytest|py\.test|unittest|tox|nox|(npm|pnpm|yarn|bun)( run)? test|jest|vitest|mocha|go test|cargo test|"
-    r"mvnw?\S* test|gradlew?\S* test|dotnet test|rspec|phpunit|ctest|make (test|check))\b", re.IGNORECASE)
-TEST_OUTPUT_LIMIT = 6_000  # characters of the worker's test output given to the planner
-RUN_THE_TESTS = """\
-You didn't run the project's tests. Run them now, with the commands the project uses (the plan names them),
-fix anything they show is broken, and report the commands you ran and what they showed. If the project has
-no tests, say so."""
-
-FIX_THE_TESTS = """\
-The last test run failed. Find out why, fix what your change broke (or say why the failure isn't caused by it),
-run the tests again, and report the commands you ran and what they showed."""
-
-
-# Codex runs every command through a shell: "C:\...\pwsh.exe" -Command '...' on Windows, bash -lc '...'
-# elsewhere. inner_command() is the command the model wrote, for messages.
-_SHELL_WRAPPER = re.compile(
-    r"""^\s*(?:"[^"]*?(?:pwsh|powershell)(?:\.exe)?"|\S*?(?:pwsh|powershell)(?:\.exe)?)\s+(?:-\w+\s+)*?-(?:Command|c)\s+(.*)$"""
-    r"""|^\s*\S*?(?:bash|zsh|sh)\s+-l?c\s+(.*)$""", re.IGNORECASE | re.DOTALL)
-
-
-def inner_command(command) -> str:
-    command = str(command or "").strip()
-    found = _SHELL_WRAPPER.match(command)
-    if not found:
-        return command
-    inner = (found.group(1) or found.group(2) or "").strip()
-    if len(inner) >= 2 and inner[0] == inner[-1] and inner[0] in "'\"":
-        inner = inner[1:-1]
-    return inner.strip() or command
-
-
-def _short_command(command, limit: int = 60) -> str:
-    command = " ".join(inner_command(command).split())
-    return command if len(command) <= limit else command[:limit - 3] + "..."
-
-
-def test_runs(commands) -> list:
-    """The commands among `commands` (agent.last_commands) that ran tests."""
-    return [c for c in commands or [] if TEST_COMMAND.search(str(c.get("command", "")))]
-
-
-def tests_passed(commands) -> bool:
-    runs = test_runs(commands)
-    return bool(runs) and runs[-1].get("exit_code") == 0
-
-
-def changed_lines(diff: str) -> int:
-    """Lines added or removed in a unified diff."""
-    return sum(1 for line in (diff or "").splitlines()
-               if line[:1] in "+-" and not line.startswith(("+++", "---")))
-
-
-def test_report(commands, title: str = "THE WORKER'S TEST RUNS") -> str:
-    """The worker's test commands, exit codes and the end of their output, for the planner's review."""
-    runs = test_runs(commands)
-    if not runs:
-        return f"{title}: Codex recorded no test command. Run the tests yourself if the project has them."
-    shown, left = [], TEST_OUTPUT_LIMIT
-    for c in reversed(runs[-4:]):  # the latest runs first, so they fit
-        out = str(c.get("output", ""))[-left:] if left > 0 else ""
-        left -= len(out)
-        shown.append(f"$ {inner_command(c.get('command', ''))}\nexit code {c.get('exit_code')}"
-                     + (f"\n{out}" if out else ""))
-    return (f"{title} (the commands Codex recorded, their exit codes and the end of their output):\n```text\n"
-            + "\n\n".join(reversed(shown)) + "\n```")
-
-
-def parse_verdict(review: str):
-    """'APPROVED', 'CHANGES_NEEDED', or None if the planner gave no verdict line."""
-    found = _VERDICT.findall(review or "")
-    return found[-1].upper() if found else None
-
-
-def format_verdict(data: dict) -> str:
-    """A structured verdict as text the worker (and parse_verdict) can read."""
-    lines = [str(data.get("summary", "")).strip()]
-    fixes = [str(f).strip() for f in data.get("fixes") or [] if str(f).strip()]
-    lines += [f"- {fix}" for fix in fixes]
-    lines.append(f"VERDICT: {data['verdict']}")
-    return "\n".join(line for line in lines if line)
-
-
 class DualMode(_Mode):
     name = "dual"
 
